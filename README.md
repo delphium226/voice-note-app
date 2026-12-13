@@ -8,6 +8,8 @@ Paste a question, get a short spoken answer in simple Afrikaans to send on Whats
 
 Then **Play** it to check, click **Copy for WhatsApp**, and press Ctrl+V in the chat.
 
+**On a TV or from across the room:** use **A+** and **A-** at the bottom right, or Ctrl and + or -, to change the text size. From one and a half times up, the app opens full size. It remembers your choice.
+
 Files are kept in `Downloads\Voice notes`. WhatsApp names and times, `*bold*` marks and emoji are left out of the speech.
 
 ## Setup on another PC

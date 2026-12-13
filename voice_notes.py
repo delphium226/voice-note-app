@@ -1,6 +1,6 @@
-"""Voice Notes: paste text, get an MP3 to send on WhatsApp.
+"""Voice Notes: paste a question or some text, get an MP3 to send on WhatsApp.
 
-The speech is made by Microsoft's online service through edge-tts, so it needs
+A question is answered in simple Afrikaans first (see answers.py). The speech is made by Microsoft's online service through edge-tts, so it needs
 an internet connection and the text leaves this PC.
 """
 
@@ -14,9 +14,11 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 import edge_tts
+
+import answers
 
 APP_DIR = Path(__file__).resolve().parent
 SETTINGS = APP_DIR / "settings.json"
@@ -31,6 +33,12 @@ VOICES = {
     "English South Africa, woman (Leah)": "en-ZA-LeahNeural",
 }
 SPEEDS = {"Slow": "-18%", "Relaxed": "-5%", "Normal": "+0%"}
+
+# Common words that exist in only one of the two languages.
+ENGLISH = set("the and of to we you they that are for it why how what be being been have has "
+              "this with do does not can will would should from there your our told".split())
+AFRIKAANS = set("die en van nie ons jy julle hulle dat vir het dit hoe hoekom wat wees met om te "
+                "sal ek kan moet daar jou hier maar ook word".split())
 
 # edge-tts returns 48 kbit/s constant-bitrate MP3, so the size gives the length.
 MP3_BYTES_PER_SECOND = 6000
@@ -48,6 +56,16 @@ def clean_text(text):
     text = WHATSAPP_MARKS.sub(r"\2", text)
     text = EMOJI.sub("", text)
     return text.strip()
+
+
+def language(text):
+    """"en", "af", or None when there is too little to tell."""
+    words = re.findall(r"\w+", text.lower())
+    english = sum(word in ENGLISH for word in words)
+    afrikaans = sum(word in AFRIKAANS for word in words)
+    if english == afrikaans:
+        return None
+    return "en" if english > afrikaans else "af"
 
 
 def output_path(text, now, folder):
@@ -105,8 +123,9 @@ class App:
 
         root.title("Voice Notes")
         scale = root.winfo_fpixels("1i") / 96
-        root.geometry(f"{round(640 * scale)}x{round(560 * scale)}")
-        root.minsize(round(540 * scale), round(440 * scale))
+        height = min(round(720 * scale), round(root.winfo_screenheight() * 0.85))
+        root.geometry(f"{round(640 * scale)}x{height}")
+        root.minsize(round(540 * scale), min(height, round(560 * scale)))
         icon = APP_DIR / "icon.ico"
         if icon.exists():
             root.iconbitmap(default=str(icon))
@@ -119,43 +138,32 @@ class App:
         frame = ttk.Frame(root, padding=round(16 * scale))
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=1)
+        frame.rowconfigure(4, weight=1)
 
-        top = ttk.Frame(frame)
-        top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(top, text="Text to read aloud").pack(side="left")
-        ttk.Button(top, text="Clear", command=self.clear).pack(side="right")
-        ttk.Button(top, text="Paste", command=self.paste).pack(side="right", padx=8)
-
-        box = ttk.Frame(frame)
-        box.grid(row=1, column=0, sticky="nsew")
-        box.columnconfigure(0, weight=1)
-        box.rowconfigure(0, weight=1)
-        self.text = tk.Text(box, wrap="word", undo=True, font=("Segoe UI", 12), height=6,
-                            padx=10, pady=8, relief="solid", borderwidth=1)
-        self.text.grid(row=0, column=0, sticky="nsew")
-        bar = ttk.Scrollbar(box, command=self.text.yview)
-        bar.grid(row=0, column=1, sticky="ns")
-        self.text.configure(yscrollcommand=bar.set)
+        self.question = self.text_box(frame, 0, "Question, in any language", height=3)
+        self.answer_button = ttk.Button(frame, text="Answer in Afrikaans", style="Big.TButton",
+                                        command=self.answer)
+        self.answer_button.grid(row=2, column=0, sticky="ew", pady=(10, 16))
+        self.text = self.text_box(frame, 3, "Text to read aloud", height=6)
 
         saved = load_settings()
         choices = ttk.Frame(frame)
-        choices.grid(row=2, column=0, sticky="ew", pady=12)
+        choices.grid(row=5, column=0, sticky="ew", pady=12)
         self.voice = self.dropdown(choices, "Voice", VOICES, saved.get("voice"), 32)
         self.speed = self.dropdown(choices, "Speed", SPEEDS, saved.get("speed") or "Relaxed", 9)
 
         self.make_button = ttk.Button(frame, text="Make voice note", style="Big.TButton",
                                       command=self.make)
-        self.make_button.grid(row=3, column=0, sticky="ew")
+        self.make_button.grid(row=6, column=0, sticky="ew")
 
-        self.status = tk.StringVar(value="Paste some text, then make the voice note.")
+        self.status = tk.StringVar(value="Paste a question to answer, or text to read aloud.")
         self.status_label = ttk.Label(frame, textvariable=self.status)
-        self.status_label.grid(row=4, column=0, sticky="ew", pady=12)
+        self.status_label.grid(row=7, column=0, sticky="ew", pady=12)
         frame.bind("<Configure>", lambda e: self.status_label.configure(
             wraplength=max(200, e.width - 40)))
 
         actions = ttk.Frame(frame)
-        actions.grid(row=5, column=0, sticky="ew")
+        actions.grid(row=8, column=0, sticky="ew")
         self.play_button = ttk.Button(actions, text="Play", command=self.play)
         self.copy_button = ttk.Button(actions, text="Copy for WhatsApp", command=self.copy)
         self.result_buttons = (self.play_button, self.copy_button)
@@ -166,14 +174,33 @@ class App:
         for column in range(3):
             actions.columnconfigure(column, weight=1, uniform="actions")
 
-        ttk.Label(frame, text="The text is sent to Microsoft's online speech service to make "
-                              "the audio.", style="Note.TLabel").grid(
-            row=6, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(frame, text="Questions are sent to Claude, and the text to Microsoft's online "
+                              "speech service.", style="Note.TLabel").grid(
+            row=9, column=0, sticky="w", pady=(12, 0))
 
         self.set_result(None)
-        root.bind("<Control-Return>", self.on_ctrl_enter)
-        self.text.bind("<Control-Return>", self.on_ctrl_enter)
-        self.text.focus_set()
+        self.question.bind("<Control-Return>", lambda e: self.shortcut(self.answer))
+        self.text.bind("<Control-Return>", lambda e: self.shortcut(self.make))
+        self.question.focus_set()
+
+    def text_box(self, parent, row, label, height):
+        """A heading with Paste and Clear buttons, and a scrolling text box under it."""
+        top = ttk.Frame(parent)
+        top.grid(row=row, column=0, sticky="ew", pady=(0, 6))
+        box = ttk.Frame(parent)
+        box.grid(row=row + 1, column=0, sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(0, weight=1)
+        text = tk.Text(box, wrap="word", undo=True, font=("Segoe UI", 12), height=height,
+                       padx=10, pady=8, relief="solid", borderwidth=1)
+        text.grid(row=0, column=0, sticky="nsew")
+        bar = ttk.Scrollbar(box, command=text.yview)
+        bar.grid(row=0, column=1, sticky="ns")
+        text.configure(yscrollcommand=bar.set)
+        ttk.Label(top, text=label).pack(side="left")
+        ttk.Button(top, text="Clear", command=lambda: self.fill(text, "")).pack(side="right")
+        ttk.Button(top, text="Paste", command=lambda: self.paste(text)).pack(side="right", padx=8)
+        return text
 
     def dropdown(self, parent, label, options, value, width):
         ttk.Label(parent, text=label).pack(side="left", padx=(0, 6))
@@ -188,67 +215,105 @@ class App:
         for button in self.result_buttons:
             button.configure(state="normal" if path else "disabled")
 
-    def paste(self):
+    def fill(self, box, content):
+        box.delete("1.0", "end")
+        box.insert("1.0", content)
+        box.focus_set()
+
+    def paste(self, box):
         try:
-            pasted = self.root.clipboard_get()
+            self.fill(box, self.root.clipboard_get())
         except tk.TclError:
             self.status.set("There's no text on the clipboard. Copy a message first.")
-            return
-        self.text.delete("1.0", "end")
-        self.text.insert("1.0", pasted)
-        self.text.focus_set()
 
-    def clear(self):
-        self.text.delete("1.0", "end")
-        self.text.focus_set()
-
-    def on_ctrl_enter(self, _event):
-        self.make()
+    def shortcut(self, action):
+        action()
         return "break"
+
+    def answer(self):
+        if self.busy:
+            return
+        question = clean_text(self.question.get("1.0", "end"))
+        if not re.search(r"\w", question):
+            self.status.set("Type or paste a question first.")
+            return
+        self.start("Working out the answer\u2026 this can take a minute.",
+                   lambda: answers.answer(question), self.answered)
+
+    def answered(self, answer):
+        self.fill(self.text, answer)
+        if not VOICES[self.voice.get()].startswith("af-"):
+            self.voice.set(next(iter(VOICES)))
+        self.make()
 
     def make(self):
         if self.busy:
             return
         text = clean_text(self.text.get("1.0", "end"))
         if not re.search(r"\w", text):
-            self.status.set("Paste some text first.")
+            self.status.set("Type or paste some text to read aloud first.")
+            return
+        voice = VOICES[self.voice.get()]
+        if language(text) not in (None, voice[:2]) and not self.confirm_language(text):
+            self.status.set("Not made. Choose a voice that matches the text, or put it in the "
+                            "question box to get an answer in Afrikaans.")
             return
         try:
             SETTINGS.write_text(json.dumps(
                 {"voice": self.voice.get(), "speed": self.speed.get()}), encoding="utf-8")
         except OSError:
             pass  # Only the remembered choices are lost.
+        rate = SPEEDS[self.speed.get()]
+        path = output_path(text, datetime.now(), OUT_DIR)
+        self.start("Making the voice note\u2026",
+                   lambda: make_mp3(text, voice, rate, path), lambda _: self.made(path))
+
+    def confirm_language(self, text):
+        name = {"en": "English", "af": "Afrikaans"}[language(text)]
+        return messagebox.askyesno(
+            "Different language", f"This text looks like {name}, but the voice is "
+            f"\u201c{self.voice.get()}\u201d, so the words will be mispronounced.\n\n"
+            "Make it anyway?", default="no", icon="warning", parent=self.root)
+
+    def made(self, path):
+        self.set_result(path)
+        self.status.set(f"Ready, {length_label(path.stat().st_size)} long. Check the text and play "
+                        "it, then copy it and press Ctrl+V in the WhatsApp chat.")
+
+    def start(self, message, job, done):
+        """Run job in the background, then done(its result) back in the window."""
         self.busy = True
         self.set_result(None)
-        self.make_button.configure(state="disabled")
-        self.status.set("Making the voice note…")
-        path = output_path(text, datetime.now(), OUT_DIR)
-        threading.Thread(target=self.work, daemon=True, args=(
-            text, VOICES[self.voice.get()], SPEEDS[self.speed.get()], path)).start()
-        self.root.after(100, self.check)
+        self.set_busy_buttons("disabled")
+        self.status.set(message)
 
-    def work(self, text, voice, rate, path):
-        try:
-            make_mp3(text, voice, rate, path)
-            self.results.put((path, None))
-        except Exception as error:  # Shown in the window; there is no console.
-            self.results.put((None, error))
+        def work():
+            try:
+                self.results.put((job(), None))
+            except Exception as error:  # Shown in the window; there is no console.
+                self.results.put((None, error))
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(100, self.check, done)
 
-    def check(self):
+    def set_busy_buttons(self, state):
+        self.answer_button.configure(state=state)
+        self.make_button.configure(state=state)
+
+    def check(self, done):
         try:
-            path, error = self.results.get_nowait()
+            result, error = self.results.get_nowait()
         except queue.Empty:
-            self.root.after(100, self.check)
+            self.root.after(100, self.check, done)
             return
         self.busy = False
-        self.make_button.configure(state="normal")
-        if error:
+        self.set_busy_buttons("normal")
+        if isinstance(error, answers.AnswerError):
+            self.status.set(str(error))
+        elif error:
             self.status.set("That didn't work. Check your internet connection and try again.\n"
                             f"({type(error).__name__}: {str(error)[:160]})")
-            return
-        self.set_result(path)
-        self.status.set(f"Ready, {length_label(path.stat().st_size)} long. Play it to check, "
-                        "then copy it and press Ctrl+V in the WhatsApp chat.")
+        else:
+            done(result)
 
     def play(self):
         self.try_file(lambda: os.startfile(self.path), "Couldn't play it")

@@ -1,11 +1,13 @@
 """Run with: python -m unittest"""
 
+import json
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
+import answers
 import voice_notes as vn
 
 NOW = datetime(2026, 12, 13, 9, 5)
@@ -27,6 +29,47 @@ class CleanText(unittest.TestCase):
     def test_removes_marks_and_emoji(self):
         self.assertEqual(vn.clean_text("*Baie* _geluk_ ~oud~ \U0001F382❤️"),
                          "Baie geluk oud")
+
+
+class Language(unittest.TestCase):
+    def test_english(self):
+        for text in ("exokain why we're being told to use less", "What is the winter fuel payment?"):
+            self.assertEqual(vn.language(text), "en")
+
+    def test_afrikaans(self):
+        for text in ("Hoe gaan dit met julle in Skotland?", "Die wind is sterk in Cruachan.",
+                     "Sedert Brexit is dit bietjie lomper."):
+            self.assertEqual(vn.language(text), "af")
+
+    def test_too_little_to_tell(self):
+        for text in ("Cruachan", "Is my hand in warm water?", ""):
+            self.assertIsNone(vn.language(text))
+
+
+class Answers(unittest.TestCase):
+    def reply(self, **fields):
+        return json.dumps({"subtype": "success", "is_error": False, **fields})
+
+    def test_reads_the_answer(self):
+        self.assertEqual(answers.read_reply(self.reply(result=" Goeie m\u00f4re. "), ""),
+                         "Goeie m\u00f4re.")
+
+    def test_expired_sign_in_says_what_to_do(self):
+        failed = self.reply(is_error=True, result="Failed to authenticate: OAuth session expired")
+        with self.assertRaisesRegex(answers.AnswerError, "claude auth login"):
+            answers.read_reply(failed, "")
+
+    def test_other_failures_are_never_read_aloud(self):
+        for stdout in ("", "not json", "[]", self.reply(result=""),
+                       self.reply(subtype="error_during_execution", result="Overloaded")):
+            with self.assertRaises(answers.AnswerError):
+                answers.read_reply(stdout, "")
+
+    def test_claude_gets_web_search_and_nothing_else(self):
+        command = answers.command("claude", date(2026, 12, 13))
+        self.assertEqual(command[command.index("--tools") + 1], "WebSearch")
+        self.assertEqual(command[command.index("--allowedTools") + 1], "WebSearch")
+        self.assertIn("--safe-mode", command)
 
 
 class Files(unittest.TestCase):

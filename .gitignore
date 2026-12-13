@@ -1,0 +1,4 @@
+__pycache__/
+*.part
+# Remembered voice and speed
+settings.json

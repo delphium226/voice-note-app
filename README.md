@@ -14,7 +14,7 @@ Files are kept in `Downloads\Voice notes`. WhatsApp names and times, `*bold*` ma
 
 Windows with Python 3.12: `python -m pip install -r requirements.txt`, then run `pythonw voice_notes.py`.
 
-Answers also need [Claude Code](https://claude.com/claude-code), signed in with `claude auth login`. Each answer counts towards that account's usage. Claude can search the web for an answer and has no other access to the PC. The instructions it follows are in `answers.py`, including that the person asking lives in the UK.
+Answers also need [Claude Code](https://claude.com/claude-code), signed in with `claude auth login`. Each answer counts towards that account's usage. Claude can search the web for an answer and has no other access to the PC. The instructions it follows are in `answers.py`, including that the listener lives in Scotland.
 
 It needs the internet: questions go to Claude, and the text goes to Microsoft's speech service through `edge-tts`. If the speech stops working while you're online, run `python -m pip install --upgrade edge-tts`, because the service changes from time to time.
 

@@ -15,3 +15,7 @@ Windows with Python 3.12: `python -m pip install -r requirements.txt`, then run 
 It needs the internet: the text is sent to Microsoft's speech service through `edge-tts`. If it stops working while you're online, run `python -m pip install --upgrade edge-tts`, because the service changes from time to time.
 
 Tests: `python -m unittest`
+
+## Licence
+
+[MIT](LICENSE)
